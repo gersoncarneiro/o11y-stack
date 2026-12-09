@@ -1,0 +1,54 @@
+# SLOs da API da Loja no formato do Sloth (https://sloth.dev).
+# Gere as regras do Prometheus com:
+#   docker run --rm -v "$PWD/sloth:/sloth" ghcr.io/slok/sloth:v0.16.0 generate -i /sloth/slos.yml -o /sloth/regras.yml
+version: "prometheus/v1"
+service: "loja-api"
+labels:
+  owner: "time-loja"
+slos:
+  # Disponibilidade: 99,5% das requisições sem erro 5xx (4xx é erro do cliente).
+  - name: "disponibilidade"
+    objective: 99.5
+    description: "Requisições da API respondidas sem erro 5xx."
+    sli:
+      events:
+        # "or vector(0)": sem nenhum 5xx a série não existe, e o SLI ficaria vazio
+        error_query: sum(rate(http_server_request_duration_seconds_count{job="loja-api",http_response_status_code=~"5.."}[{{.window}}])) or vector(0)
+        total_query: sum(rate(http_server_request_duration_seconds_count{job="loja-api"}[{{.window}}]))
+    alerting:
+      name: LojaDisponibilidadeBaixa
+      labels:
+        category: "disponibilidade"
+      annotations:
+        summary: "A Loja está consumindo o error budget de disponibilidade rápido demais."
+      page_alert:
+        labels:
+          severity: critical
+      ticket_alert:
+        labels:
+          severity: warning
+
+  # Latência: 95% dos checkouts respondidos em até 1 segundo.
+  # O limite usa um bucket do histograma (le="1"): o SLO só pode usar limites que existem nos buckets.
+  - name: "latencia-checkout"
+    objective: 95
+    description: "Checkouts respondidos em até 1 segundo."
+    sli:
+      events:
+        error_query: |
+          sum(rate(http_server_request_duration_seconds_count{job="loja-api",http_route="/checkout"}[{{.window}}]))
+          -
+          sum(rate(http_server_request_duration_seconds_bucket{job="loja-api",http_route="/checkout",le="1.0"}[{{.window}}]))
+        total_query: sum(rate(http_server_request_duration_seconds_count{job="loja-api",http_route="/checkout"}[{{.window}}]))
+    alerting:
+      name: LojaCheckoutLento
+      labels:
+        category: "latencia"
+      annotations:
+        summary: "O checkout está consumindo o error budget de latência rápido demais."
+      page_alert:
+        labels:
+          severity: critical
+      ticket_alert:
+        labels:
+          severity: warning
